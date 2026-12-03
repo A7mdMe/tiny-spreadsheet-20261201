@@ -80,7 +80,7 @@ function cmp(a,b) {
   return a<b ? -1 : +(a>b);
 }
 
-const finite=v=> isFinite(v) ? v : fail(num);
+const finite=v=>isFinite(v)?v:fail(num);
 const epoch=Date.UTC(1899,11,30), day=86400000;
 const serial=v=>v>=61&&v<=2958465 ? v : fail(num);
 function workbook(input) {
@@ -88,10 +88,9 @@ function workbook(input) {
   for (const line of input.split('\n')) if (line) {
     const [k,s]=line.split('\t');
     if (s[0]==='=') forms[k]=parse(s.slice(1));
-    else cache[k]=()=>s[0]==="'" ? s.slice(1) :
+    else cache[k]=s[0]==="'" ? s.slice(1) :
       /^(TRUE|FALSE)$/.test(s) ? s==='TRUE' : dec.test(s) ? +s : s;
   }
-  // Include lazy branches.
   for (const k in forms) {
     const seen=new Set();
     function cycle(x) {
@@ -100,13 +99,15 @@ function workbook(input) {
       for (const b of forms[x]?.[1]??[]) for (const y of cells(b))
         if (y===k || cycle(y)) return true;
     }
-    if (cycle(k)) cache[k]=()=>fail('#CIRC!');
+    if (cycle(k)) cache[k]=['#CIRC!'];
   }
+  // Arrays in the cache hold errors.
   function read(k) {
-    if (!cache[k]&&forms[k])
-      try { const x=ev(forms[k][0])??0; cache[k]=()=>x; }
-      catch (e) { cache[k]=()=>fail(e); }
-    return cache[k]?.();
+    if (!(k in cache)&&forms[k])
+      try { cache[k]=ev(forms[k][0])??0; }
+      catch (e) { cache[k]=[e]; }
+    const x=cache[k];
+    return Array.isArray(x)?fail(...x):x;
   }
 
   function ev(node) {
@@ -115,7 +116,7 @@ function workbook(input) {
     if (op==='?') fail(a??'#NAME?');
     if (op==='ref') return b?fail():read(address(...a));
     if (op==='call') return call(a,b,read,ev);
-    if (op==='sign') return a==='+'?ev(b):number(ev(b))/(a==='-'?-1:100);
+    if (op==='sign') return a==='+'?ev(b):finite(number(ev(b))/(a==='-'?-1:100));
     const l=ev(a);
     if (op==='&') return str(l)+str(ev(b));
     if ('=<>'.includes(op[0])) {
@@ -127,13 +128,14 @@ function workbook(input) {
     if (!x&&op==='^'&&y<=0) fail(y?div:num);
     return finite(op==='+'?x+y:op==='-'?x-y:op==='*'?x*y:op==='/'?x/y:x**y);
   }
-  const format=k=>{
+  return Object.keys(forms).map(k=>{
+    let x;
     try {
-      const x=read(k);
-      return typeof x==='boolean'?str(x):JSON.stringify(x);
-    } catch (e) { return e; }
-  };
-  return Object.keys(forms).map(k=>k+'\t'+format(k)+'\n').join('');
+      x=read(k);
+      x=typeof x==='string'?JSON.stringify(x):x===true?'TRUE':x===false?'FALSE':x;
+    } catch (e) { x=e; }
+    return k+'\t'+x+'\n';
+  }).join('');
 }
 const parts={YEAR:'FullYear',MONTH:'Month',DAY:'Date'};
 const sizes={IF:23,INDEX:23,MATCH:23,VLOOKUP:34,LEFT:12,RIGHT:12,LEN:11,DATE:33,YEAR:11,MONTH:11,DAY:11};
@@ -152,9 +154,8 @@ function call(f,args,read,ev) {
     }
     if (f==='CONCAT') return text;
     if (f==='COUNT') return xs.length;
-    if (f==='MIN'||f==='MAX') return xs.reduce((a,b)=>Math[f.toLowerCase()](a,b),xs[0]??0);
-    const count=f==='SUM' ? 1 : xs.length||fail(div);
-    return finite(xs.reduce((a,b)=>a+b,0)/count);
+    if (/^M(IN|AX)$/.test(f)) return xs.reduce((a,b)=>Math[f.toLowerCase()](a,b),xs[0]??0);
+    return finite(xs.reduce((a,b)=>a+b,0)/(f==='SUM'?1:xs.length||fail(div)));
   }
   const size=sizes[f]||fail('#NAME?');
   if (len<(size/10|0)||len>size%10) fail();
@@ -163,7 +164,7 @@ function call(f,args,read,ev) {
     const y=n(0), t=Date.UTC(y,n(1)-1,n(2));
     return y<1900||y>9999 ? fail(num) : serial((t-epoch)/day);
   }
-  if (parts[f]) return new Date(epoch+day*serial(Math.floor(number(v(0)))))['getUTC'+parts[f]]()+ +(f==='MONTH');
+  if (parts[f]) return new Date(epoch+day*serial(Math.floor(number(v(0)))))['getUTC'+parts[f]]()+(f==='MONTH');
   if (/^(LEN|LEFT|RIGHT)$/.test(f)) {
     const s=str(v(0)), k=len===2 ? n(1) : 1;
     return k<0 ? fail() : f==='LEN' ? s.length : f==='LEFT' ? s.slice(0,k) : k ? s.slice(-k) : '';
