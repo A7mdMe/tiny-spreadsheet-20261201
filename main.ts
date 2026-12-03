@@ -143,19 +143,21 @@ const sizes={IF:23,INDEX:23,MATCH:23,VLOOKUP:34,LEFT:12,RIGHT:12,LEN:11,DATE:33,
 function call(f,args,read,ev) {
   const len=args.length,v=i=>ev(args[i]),n=i=>Math.trunc(number(v(i)));
   if (/^(SUM|AVERAGE|MIN|MAX|COUNT|CONCAT)$/.test(f)) {
-    const xs=[];
-    let text='';
+    const count=f==='COUNT',concat=f==='CONCAT';
+    const bound=f==='MIN'?Math.min:f==='MAX'?Math.max:null;
+    let sum=0,n=0,text='';
     for (const arg of args) for (const k of arg[0]==='ref'?cells(arg[1]):[null]) {
       try {
-        const x=k ? read(k) : ev(arg);
-        if (f==='CONCAT') text+=str(x);
-        else if (k ? typeof x==='number' : x!==undefined || f!=='COUNT') xs.push(number(x));
-      } catch (e) { if (f!=='COUNT') throw e; }
+        const x=k?read(k):ev(arg);
+        if (concat) text+=str(x);
+        else if (k?typeof x==='number':x!==undefined||!count) {
+          const y=number(x);
+          if (!count) sum=bound?n?bound(sum,y):y:sum+y;
+          n++;
+        }
+      } catch (e) { if (!count) throw e; }
     }
-    if (f==='CONCAT') return text;
-    if (f==='COUNT') return xs.length;
-    if (/^M(IN|AX)$/.test(f)) return xs.reduce((a,b)=>Math[f.toLowerCase()](a,b),xs[0]??0);
-    return finite(xs.reduce((a,b)=>a+b,0)/(f==='SUM'?1:xs.length||fail(div)));
+    return concat?text:count?n:bound?sum:finite(sum/(f==='SUM'?1:n||fail(div)));
   }
   const size=sizes[f]||fail('#NAME?');
   if (len<(size/10|0)||len>size%10) fail();
@@ -175,7 +177,7 @@ function call(f,args,read,ev) {
   if (target===undefined) fail(na);
   const [r,c,h,w]=arg[0]==='ref'?arg[1]:fail();
   let i=index?n(1):1, j=table||index&&len===3?n(2):1;
-  const mode=index?0:table?len<4||boolean(v(3)):len<3?1:Math.sign(n(2));
+  const dir=index?0:table?+(len<4||boolean(v(3))):len<3?1:Math.sign(n(2));
   if (index&&len===2&&h===1&&w>1) [i,j]=[1,i];
   if (i<1||j<1) fail();
   if (i>h||j>w) fail('#REF!');
@@ -189,13 +191,13 @@ function call(f,args,read,ev) {
     try { x=read(k); } catch { continue; }
     if (typeof x!==typeof target) continue;
     const d=cmp(x,target);
-    if (d*mode>0) break;
-    if (mode||!d) hit=pos;
-    if (!mode&&!d) break;
+    if (d*dir>0) break;
+    if (dir||!d) hit=pos;
+    if (!dir&&hit) break;
   }
   return !hit?fail(na):table?read(address(r+hit-1,c+j-1)):hit;
 }
-const I=process.env.MAKEFUN_INPUT_DIR??'/input', O=process.env.MAKEFUN_OUTPUT_DIR??'/output';
+const I=process.env.MAKEFUN_INPUT_DIR??'/input',O=process.env.MAKEFUN_OUTPUT_DIR??'/output';
 for (const id of readdirSync(I)) {
   mkdirSync(O+'/'+id,{recursive:true});
   writeFileSync(O+'/'+id+'/values.txt',workbook(readFileSync(I+'/'+id+'/workbook.txt','utf8')));
